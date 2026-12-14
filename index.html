@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>King Ladder — Лестница</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;font-family:'Segoe UI',sans-serif;color:#fff;min-height:100vh;
+       background:radial-gradient(circle at 50% -20%,#4b1e6e,#2b0f3a 45%,#0d0a1f);
+       display:flex;flex-direction:column;align-items:center;user-select:none;overflow:hidden;
+       transition:background 1s}
+  body.skin-fire{background:radial-gradient(circle at 50% -20%,#6e1e1e,#3a0f0f 45%,#1a0a0a)}
+  body.skin-ice{background:radial-gradient(circle at 50% -20%,#1e4a6e,#0f2a3a 45%,#0a1a2a)}
+  #fx{position:fixed;inset:0;pointer-events:none;z-index:5}
+  h1{font-size:22px;margin:16px 0 2px;text-shadow:0 0 16px #ffd700}
+  .sub{font-size:13px;opacity:.75}
+  #bet{font-size:16px;font-weight:700;color:#ffd700;margin:4px 0}
+  #stairs{flex:1;display:flex;flex-direction:column-reverse;justify-content:center;
+          gap:8px;width:90%;max-width:430px;padding-bottom:8px}
+  .step{display:flex;justify-content:space-between;align-items:center;padding:13px 16px;
+        border-radius:14px;font-weight:700;font-size:15px;
+        background:rgba(255,255,255,.06);border:1px solid rgba(255,215,0,.18);
+        opacity:.42;transition:all .35s}
+  .step .m{color:#ffd700}
+  .step.done{background:linear-gradient(90deg,#5a4300,#a37c00);border-color:#ffd700;
+             opacity:1;box-shadow:0 0 18px rgba(255,215,0,.55)}
+  .step.current{opacity:1;border:2px solid #fff;animation:pulse .7s infinite alternate;
+                box-shadow:0 0 22px rgba(255,255,255,.35)}
+  .step.crashed{background:linear-gradient(90deg,#4a0012,#8a0024);border-color:#ff1744;
+                opacity:1;animation:shake .45s}
+  @keyframes pulse{from{transform:scale(1)}to{transform:scale(1.06)}}
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-7px)}
+                   50%{transform:translateX(7px)}75%{transform:translateX(-4px)}}
+  #info{font-size:18px;font-weight:800;margin:8px 0 4px;min-height:26px;text-align:center}
+  #pot{font-size:15px;opacity:.9;margin-bottom:8px}
+  .btns{display:flex;gap:12px;padding:0 16px 22px;width:100%;max-width:430px}
+  button{flex:1;font-size:17px;padding:16px 10px;border:none;border-radius:16px;
+         font-weight:900;cursor:pointer;transition:.15s;color:#111}
+  button:active{transform:scale(.94)}
+  button:disabled{opacity:.35}
+  #cash{background:linear-gradient(90deg,#00e676,#69f0ae)}
+  #risk{background:linear-gradient(90deg,#ff5252,#ff8a80);color:#fff}
+  #flash{position:fixed;inset:0;background:#ff1744;opacity:0;pointer-events:none;z-index:4;
+         transition:opacity .25s}
+  #end{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;
+       justify-content:center;background:rgba(10,5,20,.82);backdrop-filter:blur(6px);z-index:10}
+  #endTitle{font-size:44px;font-weight:900;margin-bottom:8px}
+  #endSub{font-size:17px;opacity:.9;margin-bottom:24px;text-align:center;padding:0 30px}
+  .coin{position:fixed;font-size:22px;z-index:6;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="fx"></canvas><div id="flash"></div>
+<h1>👑 ЛЕСТНИЦА</h1>
+<div class="sub">King Ladder</div>
+<div id="bet"></div>
+<div id="stairs"></div>
+<div id="info">Жми «Рискнуть» — поднимайся!</div>
+<div id="pot"></div>
+<div class="btns">
+  <button id="cash">💰 Забрать</button>
+  <button id="risk">🔥 Рискнуть</button>
+</div>
+<div id="end"><div id="endTitle"></div><div id="endSub"></div></div>
+<script>
+const MULT=[1.15,1.6,2.8,6.5,25,200];
+const CHANCE=[0.85,0.72,0.55,0.4,0.25,0.12];
+const params=new URLSearchParams(location.search);
+let cur=parseInt(params.get("resume"))||0;
+let bet=parseInt(params.get("bet"))||100;
+let alive=true, busy=false;
+const tg=Telegram.WebApp; tg.expand();
+if(params.get("skin")==="fire")document.body.classList.add("skin-fire");
+if(params.get("skin")==="ice")document.body.classList.add("skin-ice");
+document.getElementById("bet").textContent="Ставка: "+bet+" монет 🪙";
+
+// ---------- ЗВУК ----------
+let AC=null;
+function beep(f,d,t){try{
+  AC=ACnew (window.AudioContextwindow.webkitAudioContext)();
+  const o=AC.createOscillator(),g=AC.createGain();
+  o.type=t||"sine";o.frequency.value=f;
+  g.gain.setValueAtTime(.12,AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);
+  o.connect(g);g.connect(AC.destination);o.start();o.stop(AC.currentTime+d);
+}catch(e){}}
+const sTick=()=>beep(700,.06,"square");
+const sStep=()=>beep(880,.15,"triangle");
+const sCash=()=>{beep(660,.12);setTimeout(()=>beep(880,.12),120);setTimeout(()=>beep(1320,.25),240)};
+const sCrash=()=>{beep(180,.4,"sawtooth");setTimeout(()=>beep(90,.5,"sawtooth"),120)};
+
+// ---------- КОНФЕТТИ ----------
+const cv=document.getElementById("fx"),cx=cv.getContext("2d");
+let parts=[];
+function confetti(){
+  cv.width=innerWidth;cv.height=innerHeight;
+  for(let i=0;i<80;i++)parts.push({x:Math.random()*cv.width,y:-20-Math.random()*300,
+    vy:3+Math.random()*5,vx:(Math.random()-.5)*3,s:6+Math.random()*8,
+    c:["#ffd700","#ff4081","#00e676","#40c4ff","#ffab40"][Math.floor(Math.random()*5)],
+    r:Math.random()*Math.PI});
+}
+(function loop(){
+  cx.clearRect(0,0,cv.width,cv.height);
+  parts=parts.filter(p=>p.y<cv.height+30);
+  parts.forEach(p=>{p.y+=p.vy;p.x+=p.vx;p.r+=.1;
+    cx.save();cx.translate(p.x,p.y);cx.rotate(p.r);
+    cx.fillStyle=p.c;cx.fillRect(-p.s/2,-p.s/2,p.s,p.s);cx.restore();});
+  requestAnimationFrame(loop);
+})();
+
+// ---------- МОНЕТКИ ----------
+function coins(){
+  for(let i=0;i<12;i++){
+    const el=document.createElement("div");el.className="coin";el.textContent="🪙";
+    el.style.left=(30+Math.random()*40)+"%";el.style.top="45%";
+    document.body.appendChild(el);
+    el.animate([{transform:"translateY(0)"},{transform:translateY(${200+Math.random()*200}px) rotate(${360+Math.random()*360}deg),opacity:0}],
+      {duration:1200+Math.random()*600,easing:"ease-out"});
+    setTimeout(()=>el.remove(),1900);
+  }
+}
+
+const box=document.getElementById("stairs");
+const pot=document.getElementById("pot");
+function draw(){
+  box.innerHTML="";
+  for(let i=0;i<MULT.length;i++){
+    const s=document.createElement("div");s.className="step";
+    s.innerHTML=<span>Ступень ${i+1}</span><span class="m">x${MULT[i]} · ${CHANCE[i]}%</span>;
+    if(i<cur)s.classList.add("done");
+    if(i===cur&&alive)s.classList.add("current");
+    if(i===cur&&!alive)s.classList.add("crashed");
+    box.appendChild(s);
+  }
+  if(alive){
+    if(cur===0)pot.textContent="Забрать сейчас нельзя — рискни хотя бы одной ступенью!";
+    else pot.textContent=Сейчас забрать: ${Math.round(bet*MULT[cur-1])} монет · след. ступень: ${Math.round(bet*MULT[cur])};
+  }
+}
+function haptic(ok){try{tg.HapticFeedback.impactOccurred(ok?"medium":"heavy")}catch(e){}}
+
+function finish(win){
+  alive=false;busy=true;draw();
+  const end=document.getElementById("end"),t=document.getElementById("endTitle"),s=document.getElementById("endSub");
+  end.style.display="flex";
+  if(win){
+    sCash();haptic(true);confetti();coins();
+    t.textContent="🎉 x"+MULT[cur-1]+"!";t.style.color="#ffd700";
+    s.textContent="Ты забрал "+Math.round(bet*MULT[cur-1])+" монет! Король Лестницы!";
+  }else{
+    sCrash();haptic(false);
+    const fl=document.getElementById("flash");
+    fl.style.opacity=.35;setTimeout(()=>fl.style.opacity=0,300);
+    t.textContent="💥 КРАХ";t.style.color="#ff1744";
+    s.textContent="Ступень "+(cur+1)+" не выдержала. Ставка сгорела.";
+  }
+  document.getElementById("info").textContent="";
+  setTimeout(()=>{tg.sendData(JSON.stringify({action:"ladder_result",win:win,mult:win?MULT[cur-1]:0,step:cur}));
+                  tg.close();},2600);
+}
+document.getElementById("risk").onclick=()=>{
+  if(!alive||busy)return;busy=true;
+  const info=document.getElementById("info");
+  info.textContent="Ступень дрожит...";
+  let n=0;const sh=setInterval(()=>{info.textContent="Ступень дрожит"+".".repeat(n%4);n++;sTick();},170);
+  try{tg.HapticFeedback.selectionChanged()}catch(e){}
+  setTimeout(()=>{
+    clearInterval(sh);busy=false;
+    if(Math.random()<CHANCE[cur]/100){
+      cur++;sStep();draw();
+      info.textContent="✅ Прошёл! Потенциальный выигрыш: "+Math.round(bet*MULT[cur-1]);
+      document.getElementById("cash").textContent="💰 Забрать x"+MULT[cur-1];
+      if(cur===MULT.length)finish(true);
+    }else finish(false);
+  },1300);
+};
+document.getElementById("cash").onclick=()=>{
+  if(!alive||busy)return;
+  if(cur===0){tg.sendData(JSON.stringify({action:"ladder_result",refused:true,step:0}));tg.close();return;}
+  finish(true);
+};
+draw();
+</script>
+</body>
+</html>
